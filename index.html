@@ -6188,32 +6188,111 @@ for (WebElement link : links) {
       }
     }
 
-    // Fixed Multi-Variation Semantic Matcher (Ignores "what", "is", etc.)
+       // 1. Detect which tool/domain the interviewer is asking about
+    function detectQuestionDomain(q) {
+      const s = q.toLowerCase();
+      if (/\b(playwright|getbyrole|storagestate|trace viewer|browsercontext|auto.?wait)\b/.test(s)) return "playwright";
+      if (/\b(restassured|rest assured|postman|newman|jsonpath|status code|bearer token|oauth|api)\b/.test(s)) return "api";
+      if (/\b(sql|database|db|jdbc|join|subquery|group by|having|where|index|normalization|transaction|acid)\b/.test(s)) return "sql";
+      if (/\b(ci\/?cd|jenkins|github actions|docker|pipeline|git|merge conflict|pull request)\b/.test(s)) return "cicd";
+      if (/\b(manual testing|sdlc|stlc|smoke|sanity|regression|retesting|bva|boundary value|equivalence|severity|priority|bug life|agile|scrum|sprint)\b/.test(s)) return "manual";
+      if (/\b(hashmap|hashset|arraylist|linkedlist|stringbuilder|stringbuffer|jvm|jdk|jre|oops|polymorphism|encapsulation|abstraction|inheritance|stream|lambda|multithreading|autoboxing|wrapper|java)\b/.test(s)) return "java";
+      if (/\b(selenium|webdriver|xpath|css selector|iframe|window handle|actions class|stale|shadow dom|broken link|select class|alert|testng|cucumber|bdd|pom|page object)\b/.test(s)) return "selenium";
+      return "any";
+    }
+
+    function detectCardDomain(item) {
+      const t = `${item.topic || ""} ${item.q || ""}`.toLowerCase();
+      if (t.includes("playwright")) return "playwright";
+      if (t.includes("api") || t.includes("rest") || t.includes("postman")) return "api";
+      if (t.includes("sql") || t.includes("jdbc") || t.includes("database")) return "sql";
+      if (t.includes("ci/cd") || t.includes("git") || t.includes("docker") || t.includes("github")) return "cicd";
+      if (t.includes("manual") || t.includes("test design") || t.includes("defect") || t.includes("agile")) return "manual";
+      if (t.includes("java") || t.includes("collections") || t.includes("hashmap") || t.includes("sdet coding")) return "java";
+      return "selenium";
+    }
+
+    // 2. Domain-Locked + Order-Free Partial Word Matcher
     function matchSingleFileBank(query) {
-      const stop = new Set(["what", "when", "where", "why", "which", "who", "how", "explain", "define", "difference", "between", "tell", "about", "your", "with", "from", "that", "this", "have", "does", "can", "you", "the", "and", "for", "are", "used", "using", "handle", "handling", "testing", "test"]);
-      const q = query.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim();
-      const qWords = q.split(/\s+/).filter(w => w.length > 1 && !stop.has(w));
+      const stop = new Set([
+        "what", "when", "where", "why", "which", "who", "how", "is", "are", "was", "were",
+        "do", "does", "did", "can", "could", "would", "should", "tell", "me", "about",
+        "your", "you", "we", "in", "on", "at", "to", "for", "of", "and", "or", "the", "a", "an",
+        "explain", "define", "give", "example", "examples", "please", "with", "from", "that", "this", "it"
+      ]);
+      const genericTools = new Set(["selenium", "playwright", "java", "sql", "api", "postman", "docker", "git", "jenkins", "cucumber", "testng"]);
+
+      const cleanText = (str) =>
+        str.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+
+      const qClean = cleanText(query);
+      if (!qClean) return null;
+
+      const qWords = qClean.split(" ").filter(w => w.length > 1 && !stop.has(w));
       if (qWords.length === 0) return null;
+
+      const topicWords = qWords.filter(w => !genericTools.has(w));
+      const userDomain = detectQuestionDomain(qClean);
 
       let bestItem = null;
       let bestScore = 0;
 
       for (const item of ALL_QUESTIONS) {
+        const cardDomain = detectCardDomain(item);
+
+        // Strict Domain Lock: Never mix Selenium, SQL, Java, Playwright, or API
+        if (userDomain !== "any" && cardDomain !== userDomain) continue;
+        if (userDomain === "any" && cardDomain !== "selenium" && cardDomain !== "manual") continue;
+
         let score = 0;
-        const itemQ = item.q.toLowerCase().replace(/[^a-z0-9\s]/g, "");
-        if (itemQ === q) score += 30;
+        const itemQClean = cleanText(item.q);
+        const itemQWords = itemQClean.split(" ").filter(w => w.length > 1 && !stop.has(w));
 
+        // If user asked ONLY the tool name (e.g., "What is Selenium")
+        if (topicWords.length === 0) {
+          if (itemQClean.startsWith("what is " + qWords[0])) return item;
+          continue;
+        }
+
+        // 1. Exact or substring match on main question
+        if (itemQClean === qClean || itemQClean.includes(qClean) || qClean.includes(itemQClean)) {
+          score += 50;
+        }
+
+        // 2. Check all variations (order-free partial word hits)
         for (const v of (item.vars || [])) {
-          const vClean = v.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim();
-          const vWords = vClean.split(/\s+/).filter(w => w.length > 1 && !stop.has(w));
-          if (vWords.length === 0) continue;
+          const vClean = cleanText(v);
+          if (!vClean) continue;
 
-          if (q.includes(vClean)) {
-            score += 12 + vWords.length * 3;
-          } else {
-            const hits = vWords.filter(w => qWords.includes(w)).length;
-            if (hits === vWords.length) score += 8 + hits * 2;
+          if (qClean === vClean) {
+            score += 45;
+          } else if (qClean.includes(vClean) || vClean.includes(qClean)) {
+            score += 22;
           }
+
+          const vWords = vClean.split(" ").filter(w => w.length > 1 && !stop.has(w) && !genericTools.has(w));
+          if (vWords.length > 0) {
+            let hits = 0;
+            for (const vw of vWords) {
+              if (topicWords.some(qw => qw === vw || (qw.length > 3 && vw.length > 3 && (qw.includes(vw) || vw.includes(qw))))) {
+                hits++;
+              }
+            }
+            if (hits > 0) {
+              score += (hits * 7) + ((hits / vWords.length) * 12);
+            }
+          }
+        }
+
+        // 3. Check main question words directly
+        let qHits = 0;
+        for (const qw of topicWords) {
+          if (itemQWords.some(iw => iw === qw || (qw.length > 3 && iw.length > 3 && (qw.includes(iw) || iw.includes(qw))))) {
+            qHits++;
+          }
+        }
+        if (qHits > 0) {
+          score += (qHits * 9) + ((qHits / topicWords.length) * 14);
         }
 
         if (score > bestScore) {
@@ -6221,7 +6300,8 @@ for (WebElement link : links) {
           bestItem = item;
         }
       }
-      return bestScore >= 8 ? bestItem : null;
+
+      return bestScore >= 12 ? bestItem : null;
     }
 
     function isFollowUpQuery(q) {
@@ -6287,7 +6367,8 @@ Rules:
 Next likely cross-question: <predicted question>
 
 Current Interviewer Question: ${query}`;
-            const host = "generativelanguage" + ".googleapis.com";
+
+      const host = "generativelanguage" + ".googleapis.com";
       const url = "https://" + host + "/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + encodeURIComponent(apiKey);
 
       try {
@@ -6305,8 +6386,7 @@ Current Interviewer Question: ${query}`;
         document.getElementById("aiBadge").textContent = "Simple Spoken";
 
         const parts = reply.split("```");
-        const cleanText = parts.filter((_, i) => i % 2 === 0).join("\n").trim();
-        const codePart = parts.length > 1 ? parts[1].replace(/^[a-zA-Z]+\n/, "").trim() : "";
+        const cleanText = parts.filter((_, i) => i % 2 === 0).join("\n").trim();        const codePart = parts.length > 1 ? parts[1].replace(/^[a-zA-Z]+\n/, "").trim() : "";
 
         lastAiQ = query;
         lastAiA = cleanText;
@@ -6327,5 +6407,4 @@ Current Interviewer Question: ${query}`;
   </script>
 </body>
 </html>
-
 
