@@ -6212,7 +6212,7 @@ for (WebElement link : links) {
       return "selenium";
     }
 
-    // 2. Domain-Locked + Order-Free Partial Word Matcher
+    // 2. Strict Domain-Locked + Exact Word Matcher (Zero Substring Bugs!)
     function matchSingleFileBank(query) {
       const stop = new Set([
         "what", "when", "where", "why", "which", "who", "how", "is", "are", "was", "were",
@@ -6221,6 +6221,7 @@ for (WebElement link : links) {
         "explain", "define", "give", "example", "examples", "please", "with", "from", "that", "this", "it"
       ]);
       const genericTools = new Set(["selenium", "playwright", "java", "sql", "api", "postman", "docker", "git", "jenkins", "cucumber", "testng"]);
+      const norm = w => w.replace(/(ies)$/, "y").replace(/(s)$/, "");
 
       const cleanText = (str) =>
         str.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
@@ -6228,7 +6229,7 @@ for (WebElement link : links) {
       const qClean = cleanText(query);
       if (!qClean) return null;
 
-      const qWords = qClean.split(" ").filter(w => w.length > 1 && !stop.has(w));
+      const qWords = qClean.split(" ").filter(w => w.length > 1 && !stop.has(w)).map(norm);
       if (qWords.length === 0) return null;
 
       const topicWords = qWords.filter(w => !genericTools.has(w));
@@ -6240,59 +6241,48 @@ for (WebElement link : links) {
       for (const item of ALL_QUESTIONS) {
         const cardDomain = detectCardDomain(item);
 
-        // Strict Domain Lock: Never mix Selenium, SQL, Java, Playwright, or API
+        // Strict Domain Lock
         if (userDomain !== "any" && cardDomain !== userDomain) continue;
         if (userDomain === "any" && cardDomain !== "selenium" && cardDomain !== "manual") continue;
 
         let score = 0;
         const itemQClean = cleanText(item.q);
-        const itemQWords = itemQClean.split(" ").filter(w => w.length > 1 && !stop.has(w));
+        const itemQWords = itemQClean.split(" ").filter(w => w.length > 1 && !stop.has(w)).map(norm);
 
-        // If user asked ONLY the tool name (e.g., "What is Selenium")
         if (topicWords.length === 0) {
           if (itemQClean.startsWith("what is " + qWords[0])) return item;
           continue;
         }
 
-        // 1. Exact or substring match on main question
+        // 1. Exact phrase match on main question
         if (itemQClean === qClean || itemQClean.includes(qClean) || qClean.includes(itemQClean)) {
           score += 50;
         }
 
-        // 2. Check all variations (order-free partial word hits)
+        // 2. Check all variations using Exact Normalized Word Match (no "latest" -> "test" bug)
         for (const v of (item.vars || [])) {
           const vClean = cleanText(v);
           if (!vClean) continue;
 
           if (qClean === vClean) {
             score += 45;
-          } else if (qClean.includes(vClean) || vClean.includes(qClean)) {
-            score += 22;
+          } else if (qClean.includes(vClean) && vClean.split(" ").length >= 2) {
+            score += 25;
           }
 
-          const vWords = vClean.split(" ").filter(w => w.length > 1 && !stop.has(w) && !genericTools.has(w));
+          const vWords = vClean.split(" ").filter(w => w.length > 1 && !stop.has(w) && !genericTools.has(w)).map(norm);
           if (vWords.length > 0) {
-            let hits = 0;
-            for (const vw of vWords) {
-              if (topicWords.some(qw => qw === vw || (qw.length > 3 && vw.length > 3 && (qw.includes(vw) || vw.includes(qw))))) {
-                hits++;
-              }
-            }
-            if (hits > 0) {
-              score += (hits * 7) + ((hits / vWords.length) * 12);
+            const hits = vWords.filter(vw => topicWords.includes(vw)).length;
+            if (hits > 0 && (hits === vWords.length || hits >= 2)) {
+              score += (hits * 9) + ((hits / vWords.length) * 14);
             }
           }
         }
 
         // 3. Check main question words directly
-        let qHits = 0;
-        for (const qw of topicWords) {
-          if (itemQWords.some(iw => iw === qw || (qw.length > 3 && iw.length > 3 && (qw.includes(iw) || iw.includes(qw))))) {
-            qHits++;
-          }
-        }
-        if (qHits > 0) {
-          score += (qHits * 9) + ((qHits / topicWords.length) * 14);
+        const qHits = topicWords.filter(qw => itemQWords.includes(qw)).length;
+        if (qHits > 0 && (qHits >= 2 || topicWords.length === 1)) {
+          score += (qHits * 10) + ((qHits / topicWords.length) * 15);
         }
 
         if (score > bestScore) {
@@ -6301,13 +6291,19 @@ for (WebElement link : links) {
         }
       }
 
-      return bestScore >= 12 ? bestItem : null;
+      return bestScore >= 16 ? bestItem : null;
     }
 
     function isFollowUpQuery(q) {
       const s = q.toLowerCase().trim();
       const words = s.split(/\s+/);
       return words.length <= 7 || /\b(it|that|this|those|them|above|same|more|example|else|why|how|when|what about)\b/.test(s);
+    }
+
+    function askFollowUp(btnText) {
+      document.getElementById("qInput").value = btnText;
+      processQuestion(btnText, true);
+      window.scrollTo({ top: 0, behavior: "smooth" });
     }
 
     function processQuestion(raw, manualBypass) {
@@ -6358,8 +6354,8 @@ for (WebElement link : links) {
 Candidate Context: ${resumeCtx}
 ${conversationMemory}
 Rules:
-1. Check if the "Current Interviewer Question" is a follow-up to the Previous Question above. If it is related (e.g., uses "it", "that", "how do you handle it", or drills deeper into the same tool/concept), seamlessly continue the exact same context and technical stack without restarting from scratch. If it is a brand-new topic, answer the new topic cleanly.
-2. Give a thorough, natural spoken answer (6 to 8 complete sentences) so the candidate can speak confidently for 40-50 seconds.
+1. Check if the "Current Interviewer Question" is a follow-up to the Previous Question above. If it is related, seamlessly continue the exact same context and technical stack without restarting. If it is a new topic, answer the new topic cleanly.
+2. Give a complete, natural spoken answer (6 to 8 full sentences) so the candidate can speak confidently for 40-50 seconds. Never cut off mid-sentence.
 3. Structure smoothly: core concept in simple English -> how we implement it in our current project ("In our current framework...") -> one real-world example or edge case.
 4. For coding questions, explain the logic first and provide clean Java code inside \`\`\`java ... \`\`\`.
 5. Avoid robotic filler words like "moreover", "furthermore", "delve", "crucial", or "ensure"—use simple spoken verbs like "verify", "check", "handle", and "make sure".
@@ -6377,7 +6373,7 @@ Current Interviewer Question: ${query}`;
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.3, maxOutputTokens: 2048 }
+            generationConfig: { temperature: 0.3, maxOutputTokens: 4096 }
           })
         });
         if (id !== reqCounter) return;
@@ -6386,14 +6382,36 @@ Current Interviewer Question: ${query}`;
         document.getElementById("aiBadge").textContent = "Simple Spoken";
 
         const parts = reply.split("```");
-        const cleanText = parts.filter((_, i) => i % 2 === 0).join("\n").trim();        const codePart = parts.length > 1 ? parts[1].replace(/^[a-zA-Z]+\n/, "").trim() : "";
+        const rawText = parts.filter((_, i) => i % 2 === 0).join("\n").trim();
+        const codePart = parts.length > 1 ? parts[1].replace(/^[a-zA-Z]+\n/, "").trim() : "";
+
+        // Extract Next likely cross-question and render as a clickable link button!
+        const lines = rawText.split("\n");
+        const crossLine = lines.find(l => l.toLowerCase().includes("next likely cross-question:"));
+        const mainText = lines.filter(l => !l.toLowerCase().includes("next likely cross-question:")).join("\n").trim();
 
         lastAiQ = query;
-        lastAiA = cleanText;
+        lastAiA = mainText;
         if (!lastTopic) lastTopic = query;
 
-        document.getElementById("aiA").textContent = cleanText;
-        document.getElementById("aiCode").innerHTML = codePart ? `<pre>${escapeHtml(codePart)}</pre>` : "";
+        document.getElementById("aiA").textContent = mainText;
+        let extraHtml = codePart ? `<pre>${escapeHtml(codePart)}</pre>` : "";
+
+        if (crossLine) {
+          const cleanFollowUp = crossLine.replace(/next likely cross-question:/i, "").trim();
+          extraHtml += `<div style="margin-top:14px;padding-top:10px;border-top:1px dashed #334155;">
+            <div style="font-size:11px;color:#94a3b8;font-weight:800;margin-bottom:6px;">➡️ NEXT LIKELY CROSS-QUESTION (TAP TO ASK):</div>
+            <button type="button" onclick="askFollowUp(${JSON.stringify(cleanFollowUp)})" style="background:rgba(56,189,248,0.14);border:1px solid #38bdf8;color:#7dd3fc;padding:8px 13px;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;text-align:left;width:100%;">
+        if (crossLine) {
+          const cleanFollowUp = crossLine.replace(/next likely cross-question:/i, "").trim();
+          extraHtml += `<div style="margin-top:14px;padding-top:10px;border-top:1px dashed #334155;">
+            <div style="font-size:11px;color:#94a3b8;font-weight:800;margin-bottom:6px;">➡️ NEXT LIKELY CROSS-QUESTION (TAP TO ASK):</div>
+            <button type="button" onclick="askFollowUp(${JSON.stringify(cleanFollowUp)})" style="background:rgba(56,189,248,0.14);border:1px solid #38bdf8;color:#7dd3fc;padding:8px 13px;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;text-align:left;width:100%;">
+              🔗 ${escapeHtml(cleanFollowUp)}
+            </button>
+          </div>`;
+        }
+        document.getElementById("aiCode").innerHTML = extraHtml;
       } catch (e) {
         if (id !== reqCounter) return;
         document.getElementById("aiBadge").textContent = "⚠️ Error";
@@ -6407,4 +6425,3 @@ Current Interviewer Question: ${query}`;
   </script>
 </body>
 </html>
-
