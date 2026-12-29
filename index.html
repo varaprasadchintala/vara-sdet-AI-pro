@@ -6069,8 +6069,15 @@ for (WebElement link : links) {
       processQuestion(q, true);
     }
 
+     let lastAiQ = "";
+    let lastAiA = "";
+    let lastTopic = "";
+
     function clearUI() {
       lastAsked = "";
+      lastAiQ = "";
+      lastAiA = "";
+      lastTopic = "";
       reqCounter++;
       document.getElementById("qInput").value = "";
       document.getElementById("localQ").textContent = "Ready for interviewer's question...";
@@ -6081,29 +6088,24 @@ for (WebElement link : links) {
       document.getElementById("aiCode").innerHTML = "";
     }
 
-       // 🛡️ SMART INTERVIEWER DETECTOR: Recognizes ANY question style (What, When, Why, How, Explain, Difference, Scenario, etc.)
+    // 🛡️ SMART INTERVIEWER DETECTOR: Recognizes ANY question style (What, When, Why, How, Explain, Difference, Scenario, etc.)
     function isInterviewerQuestion(text) {
       const s = text.toLowerCase().trim();
       const words = s.split(/\s+/);
       if (words.length < 2) return false;
 
-      // Ignore ONLY when YOU are reading answers aloud
       if (/^(in my current|in our current|in our framework|we use|i use|we have|i have|so basically|thank you|for example|practically what we)\b/.test(s)) {
         return false;
       }
 
-      // Recognize all questioning & interviewer prompt styles immediately
       const qPatterns = /\b(what|when|where|why|which|who|whom|whose|how|explain|difference|different|differ|compare|comparison|tell me|describe|define|elaborate|scenario|suppose|imagine|walk me through|can you|could you|would you|do you|did you|have you|are you|is there|ways to|steps to|challenges|advantages|disadvantages|limitations|types of|write|program|code|automate|handle)\b/;
-      
       if (qPatterns.test(s) || s.endsWith("?")) return true;
 
-      // Also accept short technical topic prompts (e.g., "Selenium architecture", "Page Object Model", "HashMap internal working")
       if (words.length >= 2 && words.length <= 12) return true;
-
       return false;
     }
 
-    // 1. Smart Continuous Mic (Captures full questions without cutting off)
+    // 1. Smart Continuous Mic
     async function toggleMic() {
       const btn = document.getElementById("micBtn");
       const status = document.getElementById("guardStatus");
@@ -6186,8 +6188,8 @@ for (WebElement link : links) {
       }
     }
 
-    // Multi-Variation Semantic Matcher
-       function matchSingleFileBank(query) {
+    // Fixed Multi-Variation Semantic Matcher (Ignores "what", "is", etc.)
+    function matchSingleFileBank(query) {
       const stop = new Set(["what", "when", "where", "why", "which", "who", "how", "explain", "define", "difference", "between", "tell", "about", "your", "with", "from", "that", "this", "have", "does", "can", "you", "the", "and", "for", "are", "used", "using", "handle", "handling", "testing", "test"]);
       const q = query.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim();
       const qWords = q.split(/\s+/).filter(w => w.length > 1 && !stop.has(w));
@@ -6222,6 +6224,11 @@ for (WebElement link : links) {
       return bestScore >= 8 ? bestItem : null;
     }
 
+    function isFollowUpQuery(q) {
+      const s = q.toLowerCase().trim();
+      const words = s.split(/\s+/);
+      return words.length <= 7 || /\b(it|that|this|those|them|above|same|more|example|else|why|how|when|what about)\b/.test(s);
+    }
 
     function processQuestion(raw, manualBypass) {
       const q = raw.trim();
@@ -6229,14 +6236,17 @@ for (WebElement link : links) {
       if (!manualBypass && q === lastAsked) return;
       lastAsked = q;
 
-      const match = matchSingleFileBank(q);
+      const searchQuery = (lastTopic && isFollowUpQuery(q)) ? `${lastTopic} ${q}` : q;
+      const match = matchSingleFileBank(searchQuery) || matchSingleFileBank(q);
+
       if (match) {
+        lastTopic = match.topic || match.q;
         document.getElementById("localQ").textContent = `✅ ${match.q}`;
         document.getElementById("localA").textContent = match.a;
         document.getElementById("localCode").innerHTML = match.code ? `<pre>${escapeHtml(match.code)}</pre>` : "";
       } else {
         document.getElementById("localQ").textContent = `❓ ${q}`;
-        document.getElementById("localA").textContent = "Not in single-file bank yet — Live Gemini AI on the right is answering in simple English (you can save this via '+ Add Q&A').";
+        document.getElementById("localA").textContent = "Not in single-file bank yet — Live Gemini AI on the right is answering with full conversation context.";
         document.getElementById("localCode").innerHTML = "";
       }
 
@@ -6260,24 +6270,24 @@ for (WebElement link : links) {
       document.getElementById("aiA").textContent = "Generating simple spoken answer...";
       document.getElementById("aiCode").innerHTML = "";
 
-        const prompt = `You are a Senior SDET / QA Automation Engineer (4+ years experience) speaking naturally in a live technical interview.
+      const conversationMemory = lastAiQ
+        ? `\nPrevious Interviewer Question: "${lastAiQ}"\nYour Previous Answer: "${lastAiA}"\n`
+        : "";
+
+      const prompt = `You are a Senior SDET / QA Automation Engineer (4+ years experience) speaking naturally in a live technical interview.
 Candidate Context: ${resumeCtx}
-
+${conversationMemory}
 Rules:
-1. Give a thorough, detailed, natural spoken answer (7 to 9 complete sentences) so the candidate can speak confidently for 45-60 seconds without running short of points.
-2. Structure the answer smoothly in conversational paragraphs:
-   - First, explain the core concept clearly in simple everyday English.
-   - Second, explain how you actually implemented or handled it in your real-time project ("In our current framework...", "Practically what we do in our day-to-day execution is...").
-   - Third, share one concrete real-world example, edge case, or best practice from your experience.
-3. For comparison questions (X vs Y), give a detailed side-by-side breakdown covering architecture, synchronization/waits, execution speed, debugging, and when to choose each.
-4. For coding questions, explain your step-by-step logic first, provide clean Java code inside \`\`\`java ... \`\`\`, and mention time/space complexity.
-5. Avoid robotic AI filler words like "moreover", "furthermore", "delve", "crucial", or "ensure"—use simple spoken verbs like "verify", "check", "handle", and "make sure".
-6. End with one short line: "Next likely cross-question: <question>"
+1. Check if the "Current Interviewer Question" is a follow-up to the Previous Question above. If it is related (e.g., uses "it", "that", "how do you handle it", or drills deeper into the same tool/concept), seamlessly continue the exact same context and technical stack without restarting from scratch. If it is a brand-new topic, answer the new topic cleanly.
+2. Give a thorough, natural spoken answer (6 to 8 complete sentences) so the candidate can speak confidently for 40-50 seconds.
+3. Structure smoothly: core concept in simple English -> how we implement it in our current project ("In our current framework...") -> one real-world example or edge case.
+4. For coding questions, explain the logic first and provide clean Java code inside \`\`\`java ... \`\`\`.
+5. Avoid robotic filler words like "moreover", "furthermore", "delve", "crucial", or "ensure"—use simple spoken verbs like "verify", "check", "handle", and "make sure".
+6. End with one final line predicting the interviewer's next logical cross-question:
+Next likely cross-question: <predicted question>
 
-Interviewer Question: ${query}`;
-
-
-      const host = "generativelanguage" + ".googleapis.com";
+Current Interviewer Question: ${query}`;
+            const host = "generativelanguage" + ".googleapis.com";
       const url = "https://" + host + "/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + encodeURIComponent(apiKey);
 
       try {
@@ -6298,6 +6308,10 @@ Interviewer Question: ${query}`;
         const cleanText = parts.filter((_, i) => i % 2 === 0).join("\n").trim();
         const codePart = parts.length > 1 ? parts[1].replace(/^[a-zA-Z]+\n/, "").trim() : "";
 
+        lastAiQ = query;
+        lastAiA = cleanText;
+        if (!lastTopic) lastTopic = query;
+
         document.getElementById("aiA").textContent = cleanText;
         document.getElementById("aiCode").innerHTML = codePart ? `<pre>${escapeHtml(codePart)}</pre>` : "";
       } catch (e) {
@@ -6313,4 +6327,5 @@ Interviewer Question: ${query}`;
   </script>
 </body>
 </html>
+
 
