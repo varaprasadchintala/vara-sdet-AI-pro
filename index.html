@@ -6187,23 +6187,30 @@ for (WebElement link : links) {
     }
 
     // Multi-Variation Semantic Matcher
-    function matchSingleFileBank(query) {
-      const q = query.toLowerCase().trim();
+       function matchSingleFileBank(query) {
+      const stop = new Set(["what", "when", "where", "why", "which", "who", "how", "explain", "define", "difference", "between", "tell", "about", "your", "with", "from", "that", "this", "have", "does", "can", "you", "the", "and", "for", "are", "used", "using", "handle", "handling", "testing", "test"]);
+      const q = query.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim();
+      const qWords = q.split(/\s+/).filter(w => w.length > 1 && !stop.has(w));
+      if (qWords.length === 0) return null;
+
       let bestItem = null;
       let bestScore = 0;
 
       for (const item of ALL_QUESTIONS) {
         let score = 0;
-        if (item.q.toLowerCase() === q) score += 20;
+        const itemQ = item.q.toLowerCase().replace(/[^a-z0-9\s]/g, "");
+        if (itemQ === q) score += 30;
 
         for (const v of (item.vars || [])) {
-          const vLow = v.toLowerCase();
-          if (q.includes(vLow)) {
-            score += 10 + vLow.split(" ").length * 2;
+          const vClean = v.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim();
+          const vWords = vClean.split(/\s+/).filter(w => w.length > 1 && !stop.has(w));
+          if (vWords.length === 0) continue;
+
+          if (q.includes(vClean)) {
+            score += 12 + vWords.length * 3;
           } else {
-            const vWords = vLow.split(/\s+/).filter(w => w.length > 3);
-            const hits = vWords.filter(w => q.includes(w)).length;
-            if (vWords.length > 0 && hits === vWords.length) score += 8;
+            const hits = vWords.filter(w => qWords.includes(w)).length;
+            if (hits === vWords.length) score += 8 + hits * 2;
           }
         }
 
@@ -6214,6 +6221,7 @@ for (WebElement link : links) {
       }
       return bestScore >= 8 ? bestItem : null;
     }
+
 
     function processQuestion(raw, manualBypass) {
       const q = raw.trim();
