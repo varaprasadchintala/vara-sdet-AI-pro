@@ -6381,11 +6381,10 @@ Current Interviewer Question: ${query}`;
         const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text || "No response received.";
         document.getElementById("aiBadge").textContent = "Simple Spoken";
 
-        const parts = reply.split("```");
+               const parts = reply.split("```");
         const rawText = parts.filter((_, i) => i % 2 === 0).join("\n").trim();
         const codePart = parts.length > 1 ? parts[1].replace(/^[a-zA-Z]+\n/, "").trim() : "";
 
-        // Extract Next likely cross-question and render as a clickable link button!
         const lines = rawText.split("\n");
         const crossLine = lines.find(l => l.toLowerCase().includes("next likely cross-question:"));
         const mainText = lines.filter(l => !l.toLowerCase().includes("next likely cross-question:")).join("\n").trim();
@@ -6395,23 +6394,24 @@ Current Interviewer Question: ${query}`;
         if (!lastTopic) lastTopic = query;
 
         document.getElementById("aiA").textContent = mainText;
-        let extraHtml = codePart ? `<pre>${escapeHtml(codePart)}</pre>` : "";
+        const codeContainer = document.getElementById("aiCode");
+        codeContainer.innerHTML = codePart ? `<pre>${escapeHtml(codePart)}</pre>` : "";
 
         if (crossLine) {
           const cleanFollowUp = crossLine.replace(/next likely cross-question:/i, "").trim();
-          extraHtml += `<div style="margin-top:14px;padding-top:10px;border-top:1px dashed #334155;">
-            <div style="font-size:11px;color:#94a3b8;font-weight:800;margin-bottom:6px;">➡️ NEXT LIKELY CROSS-QUESTION (TAP TO ASK):</div>
-            <button type="button" onclick="askFollowUp(${JSON.stringify(cleanFollowUp)})" style="background:rgba(56,189,248,0.14);border:1px solid #38bdf8;color:#7dd3fc;padding:8px 13px;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;text-align:left;width:100%;">
-        if (crossLine) {
-          const cleanFollowUp = crossLine.replace(/next likely cross-question:/i, "").trim();
-          extraHtml += `<div style="margin-top:14px;padding-top:10px;border-top:1px dashed #334155;">
-            <div style="font-size:11px;color:#94a3b8;font-weight:800;margin-bottom:6px;">➡️ NEXT LIKELY CROSS-QUESTION (TAP TO ASK):</div>
-            <button type="button" onclick="askFollowUp(${JSON.stringify(cleanFollowUp)})" style="background:rgba(56,189,248,0.14);border:1px solid #38bdf8;color:#7dd3fc;padding:8px 13px;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;text-align:left;width:100%;">
-              🔗 ${escapeHtml(cleanFollowUp)}
-            </button>
-          </div>`;
+          const wrap = document.createElement("div");
+          wrap.style.cssText = "margin-top:14px;padding-top:10px;border-top:1px dashed #334155;";
+          wrap.innerHTML = `<div style="font-size:11px;color:#94a3b8;font-weight:800;margin-bottom:6px;">➡️ NEXT LIKELY CROSS-QUESTION (TAP TO ASK):</div>`;
+
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = "🔗 " + cleanFollowUp;
+          btn.style.cssText = "background:rgba(56,189,248,0.14);border:1px solid #38bdf8;color:#7dd3fc;padding:8px 13px;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;text-align:left;width:100%;";
+          btn.onclick = () => askFollowUp(cleanFollowUp);
+
+          wrap.appendChild(btn);
+          codeContainer.appendChild(wrap);
         }
-        document.getElementById("aiCode").innerHTML = extraHtml;
       } catch (e) {
         if (id !== reqCounter) return;
         document.getElementById("aiBadge").textContent = "⚠️ Error";
